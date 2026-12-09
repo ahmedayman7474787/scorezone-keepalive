@@ -19,7 +19,15 @@ name: Alert when the API is down
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    # Every 5 minutes through the app's active hours, hourly through the quiet ones.
+    # Active hours are 09:00-02:00 Cairo (UTC+2 in winter) = 07:00-23:59 UTC; the same
+    # window the keepalive workflow uses. A check every 5 minutes around the clock would
+    # also hold the free Render service awake around the clock - about 730 of the
+    # workspace's 750 free instance hours a month, with nothing left over - so the night
+    # checks are hourly: the service sleeps between them, and a dead API at 04:00 is still
+    # reported within the hour. In summer (UTC+3) this window lands at 10:00-03:00 Cairo.
+    - cron: '*/5 7-23 * * *'
+    - cron: '0 0-6 * * *'
   workflow_dispatch:
     inputs:
       test_message:
