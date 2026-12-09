@@ -17,11 +17,13 @@ name: Keep the API warm
 # load, and a single ping more than 15 minutes after the last one is what lets
 # the service sleep between runs. A 5-minute job that pings each minute covers it.
 #
-# WHY THIS URL: /api/read/open with no sign-in is the same first request the app
-# makes when it opens. It keeps the shared part of the open payload (settings,
-# catalog, prizes) in the server's 60-second memory cache, so a user's open does
-# not wait for a refill. No token is sent, so the answer carries no user data and
-# nothing personal is ever cached.
+# WHY TWO URLS: /api/read/open with no sign-in is the same first request the app
+# makes when it opens. The server holds the shared parts of that payload in memory
+# (settings and catalog 6h, prizes 1h) and rebuilds them from the database when they
+# expire, so one such request per run makes that rebuild land on a ping instead of
+# on a user's open. No token is sent, so the answer carries no user data and nothing
+# personal is ever cached. The minute-by-minute ping is /healthz instead, which is a
+# few hundred bytes: the app's 219 kB payload is not worth fetching every minute.
 #
 # No secrets, no deploy, no code from any other repository.
 
@@ -41,18 +43,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Record the commit the API is running
+      - name: Warm the open payload, then hold the service awake for 5 minutes
         continue-on-error: true
         run: |
-          curl -sS -m 90 https://scorezone-api.onrender.com/healthz || true
-          echo
-      - name: Warm the open payload every 60s for 5 minutes
-        continue-on-error: true
-        run: |
-          url='https://scorezone-api.onrender.com/api/read/open'
+          api='https://scorezone-api.onrender.com'
+          curl -sS -m 90 -o /dev/null -w "open: http=%{http_code} time=%{time_total}s size=%{size_download}\n" \
+            "$api/api/read/open" || echo 'open: curl-failed'
           end=$((SECONDS + 300))
           while [ "$SECONDS" -lt "$end" ]; do
-            out=$(curl -sS -m 90 -o /dev/null -w 'http=%{http_code} time=%{time_total}s size=%{size_download}' "$url" || echo 'curl-failed')
-            echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') $out"
+            out=$(curl -sS -m 90 -o /dev/null -w 'http=%{http_code} time=%{time_total}s' "$api/healthz" || echo 'curl-failed')
+            echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') healthz: $out"
             sleep 60
           done
