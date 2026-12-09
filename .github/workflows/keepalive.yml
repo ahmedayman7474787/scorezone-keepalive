@@ -1,24 +1,58 @@
 name: Keep the API warm
 
-# Render's free tier spins a web service down after 15 minutes without a request.
-# This does one read-only GET of a public health URL every 10 minutes.
+# WHAT THIS DOES
+# Render's free tier spins a web service down after 15 minutes without a request,
+# and the next request then waits out a cold start (30-60s). This keeps
+# https://scorezone-api.onrender.com awake through the app's active hours only.
+#
+# THE ONE SWITCH: the cron line under `on: schedule`. It is UTC.
+#   Active hours now:  '*/5 7-23 * * *'   = 09:00-02:00 Cairo (UTC+2 in winter)
+#   Always on:         '*/5 * * * *'
+# Active hours are about 17 hours a day = roughly 527 of Render's 750 free
+# instance hours a month. Always-on is about 730 of 750: no headroom left at all,
+# so that switch needs a paid host or an edge host first. In summer (UTC+3) the
+# same cron lands at 10:00-03:00 Cairo.
+#
+# WHY EVERY 60 SECONDS AND NOT ONCE: GitHub's scheduler fires cron late under
+# load, and a single ping more than 15 minutes after the last one is what lets
+# the service sleep between runs. A 5-minute job that pings each minute covers it.
+#
+# WHY THIS URL: /api/read/open with no sign-in is the same first request the app
+# makes when it opens. It keeps the shared part of the open payload (settings,
+# catalog, prizes) in the server's 60-second memory cache, so a user's open does
+# not wait for a refill. No token is sent, so the answer carries no user data and
+# nothing personal is ever cached.
+#
 # No secrets, no deploy, no code from any other repository.
 
 on:
   schedule:
-    - cron: '*/10 * * * *'
+    - cron: '*/5 7-23 * * *'
   workflow_dispatch:
 
 permissions: {}
 
+concurrency:
+  group: keep-warm
+  cancel-in-progress: false
+
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 8
     steps:
-      - name: GET /healthz
+      - name: Record the commit the API is running
         continue-on-error: true
         run: |
-          code=$(curl -sS -o body.txt -m 90 -w '%{http_code}' https://scorezone-api.onrender.com/healthz || echo 'curl-failed')
-          echo "healthz status: $code"
-          cat body.txt 2>/dev/null || true
+          curl -sS -m 90 https://scorezone-api.onrender.com/healthz || true
+          echo
+      - name: Warm the open payload every 60s for 5 minutes
+        continue-on-error: true
+        run: |
+          url='https://scorezone-api.onrender.com/api/read/open'
+          end=$((SECONDS + 300))
+          while [ "$SECONDS" -lt "$end" ]; do
+            out=$(curl -sS -m 90 -o /dev/null -w 'http=%{http_code} time=%{time_total}s size=%{size_download}' "$url" || echo 'curl-failed')
+            echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') $out"
+            sleep 60
+          done
