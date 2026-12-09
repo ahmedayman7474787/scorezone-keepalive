@@ -11,12 +11,21 @@ name: Alert when the API is down
 # secret, name BOT_TOKEN. Without it the check still runs and the log says the
 # message could not be sent.
 #
+# To prove the alert reaches his chat, run this workflow by hand with
+# "test_message" ticked: it sends one clearly labelled test message and stops,
+# without reading or changing the state file.
+#
 # Public repository: scheduled runs are free, and no card is involved anywhere.
 
 on:
   schedule:
     - cron: '*/5 * * * *'
   workflow_dispatch:
+    inputs:
+      test_message:
+        description: 'Send one labelled test message and stop (no health check)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -36,6 +45,7 @@ jobs:
       - name: Ask the API and alert on a change
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          TEST_MESSAGE: ${{ (github.event.inputs.test_message == 'true') && '1' || '0' }}
         run: bash alert.sh
 
       - name: Record the new answer
